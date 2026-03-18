@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>연결리스트 오목 (Gomoku)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        h1 { color: #333; margin-bottom: 10px; }
+
+        #status {
+            font-size: 1.2rem;
+            margin-bottom: 20px;
+            font-weight: bold;
+            padding: 10px 20px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        .player-turn { color: #007bff; }
+        .win-message { color: #28a745; animation: celebrate 0.5s ease-in-out; }
+
+        #board-container {
+            position: relative;
+            padding: 20px;
+            background-color: #eac086; /* 나무 보드 색상 */
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+
+        #omok-board {
+            border-collapse: collapse;
+            cursor: pointer;
+        }
+
+        #omok-board td {
+            width: 30px;
+            height: 30px;
+            border: 1px solid #bc9a6c; /* 그리드 선 */
+            position: relative;
+            padding: 0;
+        }
+
+        /* 돌의 기본 스타일 */
+        .stone {
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            opacity: 0;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            transform: scale(0.5);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        /* 돌이 놓였을 때 스타일 */
+        td.placed .stone {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        /* 흑돌 */
+        .stone.black {
+            background: radial-gradient(circle at 30% 30%, #555, #000);
+        }
+
+        /* 백돌 */
+        .stone.white {
+            background: radial-gradient(circle at 30% 30%, #fff, #ccc);
+            border: 1px solid #bbb;
+        }
+
+        /* 마우스 오버 시 힌트 */
+        td:not(.placed):hover .stone {
+            opacity: 0.4;
+            transform: scale(1);
+        }
+        td:not(.placed):hover .stone.black { background: rgba(0,0,0,0.2); }
+        td:not(.placed):hover .stone.white { background: rgba(255,255,255,0.3); }
+
+        @keyframes celebrate {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+
+        #reset-btn {
+            margin-top: 25px;
+            padding: 12px 24px;
+            font-size: 1rem;
+            background-color: #333;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        #reset-btn:hover { background-color: #555; }
+
+    </style>
+</head>
+<body>
+
+    <h1>연결리스트 오목</h1>
+    <div id="status">흑돌(Player 1) 차례입니다.</div>
+    
+    <div id="board-container">
+        <table id="omok-board">
+            </table>
+    </div>
+
+    <button id="reset-btn" onclick="resetGame()">게임 초기화</button>
+
+    <script>
+        const BOARD_SIZE = 15; // 15x15 보드
+        let currentPlayer = 1; // 1: 흑, 2: 백
+        let isGameOver = false;
+        let boardState = []; // 보드의 상태를 저장하는 2차원 배열
+
+        // --- 1. 연결리스트 노드 클래스 정의 ---
+        // 각 돌은 자신의 위치(r, c), 플레이어 번호, 그리고 8방향의 연결 정보를 가집니다.
+        class StoneNode {
+            constructor(row, col, player) {
+                this.row = row;
+                this.col = col;
+                this.player = player;
+                // 8방향 연결 (N, NE, E, SE, S, SW, W, NW)
+                this.connections = {
+                    N: null, NE: null, E: null, SE: null,
+                    S: null, SW: null, W: null, NW: null
+                };
+            }
+        }
+
+        const boardApi = {
+            // 보드 초기화 및 렌더링
+            init: () => {
+                const table = document.getElementById('omok-board');
+                table.innerHTML = '';
+                boardState = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(null));
+
+                for (let r = 0; r < BOARD_SIZE; r++) {
+                    const row = document.createElement('tr');
+                    for (let c = 0; c < BOARD_SIZE; c++) {
+                        const cell = document.createElement('td');
+                        cell.dataset.row = r;
+                        cell.dataset.col = c;
+                        cell.onclick = () => handleCellClick(r, c);
+                        
+                        // 기본 돌 소스 (CSS로 제어)
+                        const stone = document.createElement('div');
+                        stone.classList.add('stone');
+                        cell.appendChild(stone);
+
+                        row.appendChild(cell);
+                    }
+                    table.appendChild(row);
+                }
+                isGameOver = false;
+                currentPlayer = 1;
+                uiApi.updateStatus();
+            },
+
+            // 특정 위치에 돌을 놓음
+            placeStone: (r, c, player) => {
+                if (boardState[r][c] || isGameOver) return false;
+
+                // 새로운 돌 노드 생성
+                const newNode = new StoneNode(r, c, player);
+                boardState[r][c] = newNode;
+
+                // --- 2. 연결리스트 연결 로직 ---
+                // 주변 8방향을 확인하여 같은 플레이어의 돌이 있다면 서로 연결합니다.
+                const directions = [
+                    {dr: -1, dc: 0, key: 'N', opp: 'S'},  // 북-남
+                    {dr: -1, dc: 1, key: 'NE', opp: 'SW'}, // 북동-남서
+                    {dr: 0, dc: 1, key: 'E', opp: 'W'},   // 동-서
+                    {dr: 1, dc: 1, key: 'SE', opp: 'NW'}  // 남동-북서
+                ];
+
+                directions.forEach(dir => {
+                    const nr = r + dir.dr;
+                    const nc = c + dir.dc;
+                    const oppr = r - dir.dr;
+                    const oppc = c - dir.dc;
+
+                    // 정방향 확인 및 연결
+                    if (boardApi.isValidPos(nr, nc)) {
+                        const targetNode = boardState[nr][nc];
+                        if (targetNode && targetNode.player === player) {
+                            newNode.connections[dir.key] = targetNode;
+                            targetNode.connections[dir.opp] = newNode;
+                        }
+                    }
+                    // 역방향 확인 및 연결
+                    if (boardApi.isValidPos(oppr, oppc)) {
+                        const targetNode = boardState[oppr][oppc];
+                        if (targetNode && targetNode.player === player) {
+                            newNode.connections[dir.opp] = targetNode;
+                            targetNode.connections[dir.key] = newNode;
+                        }
+                    }
+                });
+
+                // UI 업데이트
+                uiApi.renderStone(r, c, player);
+                return newNode;
+            },
+
+            isValidPos: (r, c) => r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE,
+
+            // --- 3. 연결리스트 승리 확인 로직 ---
+            // 새로 놓은 돌(node)을 기준으로 각 축(가로, 세로, 대각선2)의 연결 개수를 셉니다.
+            checkWin: (node) => {
+                const axes = [
+                    {pos: 'E', neg: 'W'},   // 가로축
+                    {pos: 'S', neg: 'N'},   // 세로축
+                    {pos: 'SE', neg: 'NW'}, // 대각선 \
+                    {pos: 'NE', neg: 'SW'}  // 대각선 /
+                ];
+
+                for (let axis of axes) {
+                    let count = 1; // 자기 자신 포함
+
+                    // 정방향(pos) 연결리스트 따라가며 카운트
+                    let current = node.connections[axis.pos];
+                    while (current) {
+                        count++;
+                        current = current.connections[axis.pos];
+                    }
+
+                    // 역방향(neg) 연결리스트 따라가며 카운트
+                    current = node.connections[axis.neg];
+                    while (current) {
+                        count++;
+                        current = current.connections[axis.neg];
+                    }
+
+                    // 5개 이상 연결되면 승리
+                    if (count >= 5) return true;
+                }
+                return false;
+            }
+        };
+
+        const uiApi = {
+            renderStone: (r, c, player) => {
+                const cell = document.querySelector(`td[data-row="${r}"][data-col="${c}"]`);
+                cell.classList.add('placed');
+                const stone = cell.querySelector('.stone');
+                stone.classList.add(player === 1 ? 'black' : 'white');
+            },
+            updateStatus: (message) => {
+                const statusEl = document.getElementById('status');
+                if (message) {
+                    statusEl.textContent = message;
+                    statusEl.classList.add('win-message');
+                    statusEl.classList.remove('player-turn');
+                } else {
+                    const playerName = currentPlayer === 1 ? '흑돌(Player 1)' : '백돌(Player 2)';
+                    statusEl.textContent = `${playerName} 차례입니다.`;
+                    statusEl.classList.add('player-turn');
+                    statusEl.classList.remove('win-message');
+                }
+            }
+        };
+
+        // 클릭 핸들러
+        function handleCellClick(r, c) {
+            if (isGameOver || boardState[r][c]) return;
+
+            const placedNode = boardApi.placeStone(r, c, currentPlayer);
+            
+            if (placedNode) {
+                if (boardApi.checkWin(placedNode)) {
+                    isGameOver = true;
+                    uiApi.updateStatus(`${currentPlayer === 1 ? '흑돌' : '백돌'} 승리!🎉`);
+                } else {
+                    currentPlayer = currentPlayer === 1 ? 2 : 1;
+                    uiApi.updateStatus();
+                }
+            }
+        }
+
+        // 초기화 함수
+        function resetGame() {
+            boardApi.init();
+        }
+
+        // 게임 시작
+        boardApi.init();
+
+    </script>
+</body>
+</html>
